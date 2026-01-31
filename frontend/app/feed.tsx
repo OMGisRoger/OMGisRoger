@@ -524,6 +524,7 @@ const styles = StyleSheet.create({
     bottom: 120,
     alignItems: 'center',
     gap: 20,
+    zIndex: 10,
   },
   actionButton: {
     alignItems: 'center',
