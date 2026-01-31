@@ -86,6 +86,14 @@ const VideoItem: React.FC<VideoItemProps> = ({
 
   return (
     <View style={styles.videoContainer}>
+      {/* Background Image Fallback */}
+      <View style={styles.thumbnailBackground}>
+        <Image 
+          source={{ uri: video.thumbnail }} 
+          style={styles.thumbnailImage}
+        />
+      </View>
+      
       <TouchableOpacity 
         style={styles.videoTouchable} 
         activeOpacity={1}
