@@ -459,6 +459,15 @@ const styles = StyleSheet.create({
     height: height,
     backgroundColor: '#000',
   },
+  thumbnailBackground: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 0,
+  },
+  thumbnailImage: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
+  },
   videoTouchable: {
     flex: 1,
   },
