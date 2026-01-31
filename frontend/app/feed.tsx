@@ -546,6 +546,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 12,
+    zIndex: 10,
   },
   durationText: {
     color: '#FFF',
