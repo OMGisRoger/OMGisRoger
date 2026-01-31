@@ -119,7 +119,7 @@ const VideoItem: React.FC<VideoItemProps> = ({
       </TouchableOpacity>
 
       {/* Video Info - Bottom Left (Always visible) */}
-      <View style={styles.videoInfo}>
+      <View style={styles.videoInfo} pointerEvents="none">
         <Text style={styles.videoTitle}>{video.title}</Text>
         <Text style={styles.videoDescription} numberOfLines={2}>
           {video.description}
