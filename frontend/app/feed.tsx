@@ -164,15 +164,24 @@ export default function FeedScreen() {
     }
   };
 
-  const handleLike = () => {
+  const handleLike = async () => {
     const currentVideo = videos[currentIndex];
-    if (!currentVideo) return;
+    if (!currentVideo || !user) return;
     const videoId = currentVideo.id;
     if (likedVideos.includes(videoId)) {
       setLikedVideos(prev => prev.filter(id => id !== videoId));
     } else {
       setLikedVideos(prev => [...prev, videoId]);
       setDislikedVideos(prev => prev.filter(id => id !== videoId));
+      // Track like engagement
+      await trackEngagement(user.id, {
+        video_id: videoId,
+        category: currentVideo.category || currentVideo.subject || 'general',
+        watch_time: 0,
+        completed: false,
+        liked: true,
+        replayed: false,
+      });
     }
   };
 
