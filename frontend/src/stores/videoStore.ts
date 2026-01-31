@@ -9,10 +9,20 @@ interface Video {
   thumbnail: string;
   video_url: string;
   duration: number;
-  subject: string;
+  category: string;
+  subject?: string;  // Legacy support
   grade_levels: string[];
   tags: string[];
-  view_count: number;
+  recommendation_score?: number;
+}
+
+interface EngagementData {
+  video_id: string;
+  category: string;
+  watch_time: number;
+  completed: boolean;
+  liked?: boolean;
+  replayed?: boolean;
 }
 
 interface VideoStore {
@@ -21,9 +31,10 @@ interface VideoStore {
   isLoading: boolean;
   error: string | null;
 
-  fetchVideos: (grade?: string, subject?: string) => Promise<void>;
+  fetchVideos: (grade?: string, category?: string) => Promise<void>;
+  fetchFeed: (userId: string, limit?: number) => Promise<void>;
   getVideo: (videoId: string) => Promise<Video | null>;
-  recordWatch: (videoId: string, userId: string) => Promise<any>;
+  trackEngagement: (userId: string, engagement: EngagementData) => Promise<any>;
   setCurrentVideo: (video: Video | null) => void;
 }
 
@@ -33,13 +44,13 @@ export const useVideoStore = create<VideoStore>((set, get) => ({
   isLoading: false,
   error: null,
 
-  fetchVideos: async (grade, subject) => {
+  fetchVideos: async (grade, category) => {
     set({ isLoading: true, error: null });
     try {
       let url = `${API_URL}/api/videos`;
       const params = new URLSearchParams();
       if (grade) params.append('grade', grade);
-      if (subject) params.append('subject', subject);
+      if (category) params.append('category', category);
       if (params.toString()) url += `?${params.toString()}`;
 
       const response = await fetch(url);
@@ -49,6 +60,22 @@ export const useVideoStore = create<VideoStore>((set, get) => ({
       set({ videos, isLoading: false });
     } catch (error: any) {
       set({ error: error.message, isLoading: false });
+    }
+  },
+
+  fetchFeed: async (userId, limit = 20) => {
+    set({ isLoading: true, error: null });
+    try {
+      const response = await fetch(`${API_URL}/api/videos/feed/${userId}?limit=${limit}`);
+      if (!response.ok) throw new Error('Failed to fetch feed');
+
+      const videos = await response.json();
+      set({ videos, isLoading: false });
+    } catch (error: any) {
+      console.error('Error fetching feed:', error);
+      // Fallback to regular videos
+      const { fetchVideos } = get();
+      await fetchVideos();
     }
   },
 
@@ -62,15 +89,17 @@ export const useVideoStore = create<VideoStore>((set, get) => ({
     }
   },
 
-  recordWatch: async (videoId, userId) => {
+  trackEngagement: async (userId, engagement) => {
     try {
-      const response = await fetch(`${API_URL}/api/videos/${videoId}/watch?user_id=${userId}`, {
+      const response = await fetch(`${API_URL}/api/videos/engagement?user_id=${userId}`, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(engagement),
       });
-      if (!response.ok) throw new Error('Failed to record watch');
+      if (!response.ok) throw new Error('Failed to track engagement');
       return await response.json();
     } catch (error) {
-      console.error('Error recording watch:', error);
+      console.error('Error tracking engagement:', error);
       return null;
     }
   },
