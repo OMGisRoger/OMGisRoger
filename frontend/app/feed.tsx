@@ -546,9 +546,6 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 11,
     marginTop: 2,
-    textShadowColor: 'rgba(0,0,0,0.8)',
-    textShadowOffset: { width: 1, height: 1 },
-    textShadowRadius: 3,
   },
   durationBadge: {
     position: 'absolute',
