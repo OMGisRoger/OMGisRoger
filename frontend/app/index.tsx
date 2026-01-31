@@ -25,7 +25,8 @@ export default function Index() {
   }
 
   if (user) {
-    return <Redirect href="/(tabs)/home" />;
+    // Go directly to video feed
+    return <Redirect href="/feed" />;
   }
 
   return <Redirect href="/onboarding" />;
