@@ -56,9 +56,9 @@ export default function FeedScreen() {
 
   useEffect(() => {
     if (user) {
-      fetchVideos(user.grade);
+      fetchFeed(user.id);
     }
-  }, [user?.grade]);
+  }, [user?.id]);
 
   // Auto-hide UI after 3 seconds
   useEffect(() => {
