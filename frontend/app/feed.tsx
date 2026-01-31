@@ -378,7 +378,7 @@ export default function FeedScreen() {
         <View style={styles.tagsRow}>
           <View style={[styles.subjectTag, { backgroundColor: theme.primary }]}>
             <Text style={styles.subjectTagText}>
-              {currentVideo?.subject?.replace(/_/g, ' ')}
+              {(currentVideo?.category || currentVideo?.subject)?.replace(/_/g, ' ')}
             </Text>
           </View>
           {currentVideo?.tags?.slice(0, 2).map((tag: string, idx: number) => (
