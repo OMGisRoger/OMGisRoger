@@ -469,7 +469,8 @@ const styles = StyleSheet.create({
     resizeMode: 'cover',
   },
   videoTouchable: {
-    flex: 1,
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 1,
   },
   video: {
     width: '100%',
