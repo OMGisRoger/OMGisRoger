@@ -13,12 +13,14 @@ import {
   Animated,
   Modal,
   ScrollView,
+  NativeSyntheticEvent,
+  NativeScrollEvent,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Video, ResizeMode, AVPlaybackStatus } from 'expo-av';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import PagerView from 'react-native-pager-view';
 import { useUserStore } from '../src/stores/userStore';
 import { useVideoStore } from '../src/stores/videoStore';
 import { useQuizStore } from '../src/stores/quizStore';
@@ -43,14 +45,14 @@ export default function FeedScreen() {
   const [quizCounter, setQuizCounter] = useState(0);
   const [showUI, setShowUI] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(true);
   
   const videoRefs = useRef<{[key: number]: Video | null}>({});
-  const pagerRef = useRef<PagerView>(null);
+  const scrollViewRef = useRef<ScrollView>(null);
   const uiTimeout = useRef<NodeJS.Timeout | null>(null);
   const uiOpacity = useRef(new Animated.Value(0)).current;
 
   const theme = THEMES[user?.theme as keyof typeof THEMES] || THEMES.ocean;
+  const screenHeight = height;
 
   useEffect(() => {
     if (user) {
@@ -214,29 +216,33 @@ export default function FeedScreen() {
     );
   };
 
-  const onPageSelected = async (e: any) => {
-    const newIndex = e.nativeEvent.position;
+  const handleScroll = async (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const offsetY = event.nativeEvent.contentOffset.y;
+    const newIndex = Math.round(offsetY / screenHeight);
     
-    // Pause previous video
-    const prevVideoRef = videoRefs.current[currentIndex];
-    if (prevVideoRef) {
-      await prevVideoRef.pauseAsync();
-      await prevVideoRef.setPositionAsync(0);
-    }
-    
-    setCurrentIndex(newIndex);
-    setIsPlaying(true);
-    
-    // Play new video
-    const newVideoRef = videoRefs.current[newIndex];
-    if (newVideoRef) {
-      await newVideoRef.playAsync();
+    if (newIndex !== currentIndex && newIndex >= 0 && newIndex < videos.length) {
+      // Pause previous video
+      const prevVideoRef = videoRefs.current[currentIndex];
+      if (prevVideoRef) {
+        await prevVideoRef.pauseAsync();
+        await prevVideoRef.setPositionAsync(0);
+      }
+      
+      setCurrentIndex(newIndex);
+      
+      // Play new video
+      setTimeout(async () => {
+        const newVideoRef = videoRefs.current[newIndex];
+        if (newVideoRef) {
+          await newVideoRef.playAsync();
+        }
+      }, 100);
     }
   };
 
-  const handlePlaybackStatusUpdate = (videoId: string) => (status: AVPlaybackStatus) => {
+  const handlePlaybackStatusUpdate = (videoId: string, index: number) => (status: AVPlaybackStatus) => {
     if (status.isLoaded) {
-      if (status.didJustFinish) {
+      if (status.didJustFinish && index === currentIndex) {
         handleVideoEnd(videoId);
       }
     }
@@ -263,26 +269,29 @@ export default function FeedScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Video Pager */}
-      <PagerView
-        ref={pagerRef}
-        style={styles.pagerView}
-        initialPage={0}
-        orientation="vertical"
-        onPageSelected={onPageSelected}
+      {/* Video ScrollView with Paging */}
+      <ScrollView
+        ref={scrollViewRef}
+        pagingEnabled
+        showsVerticalScrollIndicator={false}
+        decelerationRate="fast"
+        snapToInterval={screenHeight}
+        snapToAlignment="start"
+        onMomentumScrollEnd={handleScroll}
+        scrollEventThrottle={16}
       >
         {videos.map((video, index) => (
-          <View key={video.id} style={styles.page}>
-            {/* Background Image */}
-            <Image 
-              source={{ uri: video.thumbnail }} 
-              style={styles.backgroundImage}
-              blurRadius={2}
-            />
-            
-            {/* Video */}
-            <TouchableWithoutFeedback onPress={toggleUI}>
-              <View style={styles.videoWrapper}>
+          <TouchableWithoutFeedback key={video.id} onPress={toggleUI}>
+            <View style={[styles.videoPage, { height: screenHeight }]}>
+              {/* Background Image */}
+              <Image 
+                source={{ uri: video.thumbnail }} 
+                style={styles.backgroundImage}
+                blurRadius={3}
+              />
+              
+              {/* Video - only render for current and adjacent */}
+              {Math.abs(index - currentIndex) <= 1 && (
                 <Video
                   ref={(ref) => { videoRefs.current[index] = ref; }}
                   source={{ uri: video.video_url }}
@@ -290,47 +299,55 @@ export default function FeedScreen() {
                   resizeMode={ResizeMode.CONTAIN}
                   isLooping={true}
                   shouldPlay={index === currentIndex}
-                  onPlaybackStatusUpdate={handlePlaybackStatusUpdate(video.id)}
+                  onPlaybackStatusUpdate={handlePlaybackStatusUpdate(video.id, index)}
                 />
-              </View>
-            </TouchableWithoutFeedback>
-          </View>
+              )}
+            </View>
+          </TouchableWithoutFeedback>
         ))}
-      </PagerView>
+      </ScrollView>
 
       {/* Action Buttons - Always visible on right side */}
-      <View style={[styles.actionsContainer, { bottom: height / 2 - 120 }]}>
+      <View style={[styles.actionsContainer, { bottom: screenHeight / 2 - 100 }]}>
         <TouchableOpacity style={styles.actionButton} onPress={handleLike}>
-          <Ionicons 
-            name={isLiked ? "heart" : "heart-outline"} 
-            size={34} 
-            color={isLiked ? "#EF4444" : "#FFF"} 
-          />
+          <View style={styles.actionIconBg}>
+            <Ionicons 
+              name={isLiked ? "heart" : "heart-outline"} 
+              size={28} 
+              color={isLiked ? "#EF4444" : "#FFF"} 
+            />
+          </View>
           <Text style={styles.actionText}>Like</Text>
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.actionButton} onPress={handleDislike}>
-          <Ionicons 
-            name={isDisliked ? "thumbs-down" : "thumbs-down-outline"} 
-            size={32} 
-            color={isDisliked ? "#F59E0B" : "#FFF"} 
-          />
+          <View style={styles.actionIconBg}>
+            <Ionicons 
+              name={isDisliked ? "thumbs-down" : "thumbs-down-outline"} 
+              size={26} 
+              color={isDisliked ? "#F59E0B" : "#FFF"} 
+            />
+          </View>
           <Text style={styles.actionText}>Dislike</Text>
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.actionButton} onPress={handleShare}>
-          <Ionicons name="paper-plane-outline" size={32} color="#FFF" />
+          <View style={styles.actionIconBg}>
+            <Ionicons name="paper-plane-outline" size={26} color="#FFF" />
+          </View>
           <Text style={styles.actionText}>Share</Text>
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.actionButton} onPress={handleReport}>
-          <Ionicons name="flag-outline" size={30} color="#FFF" />
+          <View style={styles.actionIconBg}>
+            <Ionicons name="flag-outline" size={24} color="#FFF" />
+          </View>
           <Text style={styles.actionText}>Report</Text>
         </TouchableOpacity>
       </View>
 
       {/* Video Info - Bottom */}
-      <View style={[styles.videoInfo, { bottom: insets.bottom + 20 }]}>
+      <View style={[styles.videoInfo, { bottom: insets.bottom + 30 }]}>
         <Text style={styles.videoTitle}>{currentVideo?.title}</Text>
         <Text style={styles.videoDescription} numberOfLines={2}>
           {currentVideo?.description}
@@ -347,15 +364,19 @@ export default function FeedScreen() {
         </View>
       </View>
 
+      {/* Menu Button - Always visible */}
+      <TouchableOpacity 
+        style={[styles.menuButton, { top: insets.top + 16 }]} 
+        onPress={() => setShowMenu(true)}
+      >
+        <Ionicons name="menu" size={28} color="#FFF" />
+      </TouchableOpacity>
+
       {/* UI Overlay (shows on tap) */}
       {showUI && (
-        <Animated.View style={[styles.uiOverlay, { opacity: uiOpacity }]}>
+        <Animated.View style={[styles.uiOverlay, { opacity: uiOpacity }]} pointerEvents="box-none">
           {/* Header */}
           <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
-            <TouchableOpacity style={styles.menuButton} onPress={() => setShowMenu(true)}>
-              <Ionicons name="menu" size={30} color="#FFF" />
-            </TouchableOpacity>
-            
             <View style={styles.headerCenter}>
               <Text style={styles.headerTitle}>EduKids</Text>
               <Text style={styles.gradeText}>Grade {user?.grade?.toUpperCase()}</Text>
@@ -368,7 +389,7 @@ export default function FeedScreen() {
           </View>
 
           {/* Quiz Progress */}
-          <View style={[styles.quizProgress, { bottom: insets.bottom + 100 }]}>
+          <View style={[styles.quizProgress, { bottom: insets.bottom + 120 }]}>
             <View style={styles.quizProgressInner}>
               <Ionicons name="school" size={18} color={theme.primary} />
               <View style={styles.progressBarContainer}>
@@ -397,14 +418,6 @@ export default function FeedScreen() {
         </Animated.View>
       )}
 
-      {/* Menu Button (always visible) */}
-      <TouchableOpacity 
-        style={[styles.floatingMenuButton, { top: insets.top + 10 }]} 
-        onPress={() => setShowMenu(true)}
-      >
-        <Ionicons name="menu" size={28} color="#FFF" />
-      </TouchableOpacity>
-
       {/* Menu Modal */}
       <Modal
         visible={showMenu}
@@ -427,7 +440,7 @@ export default function FeedScreen() {
                   <View style={[styles.avatarCircle, { backgroundColor: theme.primary }]}>
                     <Ionicons name="paw" size={32} color="#FFF" />
                   </View>
-                  <View>
+                  <View style={styles.userTextInfo}>
                     <Text style={styles.userName}>{user?.name}</Text>
                     <Text style={styles.userGrade}>Grade {user?.grade?.toUpperCase()}</Text>
                   </View>
@@ -437,41 +450,62 @@ export default function FeedScreen() {
                   </View>
                 </View>
 
-                <ScrollView style={styles.menuItems}>
+                <ScrollView style={styles.menuItems} showsVerticalScrollIndicator={false}>
                   <TouchableOpacity style={styles.menuItem} onPress={() => navigateTo('/(tabs)/home')}>
-                    <Ionicons name="home" size={24} color={theme.primary} />
+                    <View style={[styles.menuIconBg, { backgroundColor: theme.primary + '20' }]}>
+                      <Ionicons name="home" size={22} color={theme.primary} />
+                    </View>
                     <Text style={styles.menuItemText}>Home</Text>
+                    <Ionicons name="chevron-forward" size={20} color="#CCC" />
                   </TouchableOpacity>
 
                   <TouchableOpacity style={styles.menuItem} onPress={() => navigateTo('/(tabs)/subjects')}>
-                    <Ionicons name="book" size={24} color={theme.primary} />
+                    <View style={[styles.menuIconBg, { backgroundColor: '#10B981' + '20' }]}>
+                      <Ionicons name="book" size={22} color="#10B981" />
+                    </View>
                     <Text style={styles.menuItemText}>Subjects</Text>
+                    <Ionicons name="chevron-forward" size={20} color="#CCC" />
                   </TouchableOpacity>
 
                   <TouchableOpacity style={styles.menuItem} onPress={() => navigateTo('/(tabs)/medals')}>
-                    <Ionicons name="medal" size={24} color={theme.primary} />
+                    <View style={[styles.menuIconBg, { backgroundColor: '#FFD700' + '20' }]}>
+                      <Ionicons name="medal" size={22} color="#FFD700" />
+                    </View>
                     <Text style={styles.menuItemText}>Medals</Text>
+                    <Ionicons name="chevron-forward" size={20} color="#CCC" />
                   </TouchableOpacity>
 
                   <TouchableOpacity style={styles.menuItem} onPress={() => navigateTo('/(tabs)/store')}>
-                    <Ionicons name="cart" size={24} color={theme.primary} />
+                    <View style={[styles.menuIconBg, { backgroundColor: '#8B5CF6' + '20' }]}>
+                      <Ionicons name="cart" size={22} color="#8B5CF6" />
+                    </View>
                     <Text style={styles.menuItemText}>Store</Text>
+                    <Ionicons name="chevron-forward" size={20} color="#CCC" />
                   </TouchableOpacity>
 
                   <TouchableOpacity style={styles.menuItem} onPress={() => navigateTo('/(tabs)/profile')}>
-                    <Ionicons name="person" size={24} color={theme.primary} />
+                    <View style={[styles.menuIconBg, { backgroundColor: '#EC4899' + '20' }]}>
+                      <Ionicons name="person" size={22} color="#EC4899" />
+                    </View>
                     <Text style={styles.menuItemText}>Profile</Text>
+                    <Ionicons name="chevron-forward" size={20} color="#CCC" />
                   </TouchableOpacity>
 
                   <TouchableOpacity style={styles.menuItem} onPress={() => navigateTo('/settings')}>
-                    <Ionicons name="settings" size={24} color={theme.primary} />
+                    <View style={[styles.menuIconBg, { backgroundColor: '#6B7280' + '20' }]}>
+                      <Ionicons name="settings" size={22} color="#6B7280" />
+                    </View>
                     <Text style={styles.menuItemText}>Settings</Text>
+                    <Ionicons name="chevron-forward" size={20} color="#CCC" />
                   </TouchableOpacity>
                 </ScrollView>
 
                 {/* Quiz Progress in Menu */}
-                <View style={[styles.menuQuizProgress, { backgroundColor: theme.primary + '20' }]}>
-                  <Text style={styles.menuQuizTitle}>Quiz Progress</Text>
+                <View style={[styles.menuQuizProgress, { backgroundColor: theme.primary + '15' }]}>
+                  <View style={styles.menuQuizHeader}>
+                    <Ionicons name="school" size={20} color={theme.primary} />
+                    <Text style={[styles.menuQuizTitle, { color: theme.primary }]}>Quiz Progress</Text>
+                  </View>
                   <View style={styles.menuProgressRow}>
                     <View style={styles.menuProgressBarContainer}>
                       <View 
@@ -484,8 +518,8 @@ export default function FeedScreen() {
                         ]} 
                       />
                     </View>
-                    <Text style={[styles.menuQuizText, { color: theme.primary }]}>
-                      {quizCounter}/{threshold} videos
+                    <Text style={styles.menuQuizText}>
+                      {quizCounter}/{threshold}
                     </Text>
                   </View>
                 </View>
@@ -523,65 +557,64 @@ const styles = StyleSheet.create({
     marginTop: 16,
     fontSize: 16,
   },
-  pagerView: {
-    flex: 1,
-  },
-  page: {
-    flex: 1,
+  videoPage: {
+    width: width,
     backgroundColor: '#000',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   backgroundImage: {
     ...StyleSheet.absoluteFillObject,
     width: '100%',
     height: '100%',
   },
-  videoWrapper: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
   video: {
+    ...StyleSheet.absoluteFillObject,
     width: '100%',
     height: '100%',
   },
   actionsContainer: {
     position: 'absolute',
-    right: 12,
+    right: 8,
     alignItems: 'center',
-    gap: 20,
+    gap: 16,
   },
   actionButton: {
     alignItems: 'center',
-    padding: 8,
+  },
+  actionIconBg: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   actionText: {
     color: '#FFF',
-    fontSize: 12,
+    fontSize: 11,
     marginTop: 4,
-    fontWeight: '500',
-    textShadowColor: 'rgba(0,0,0,0.8)',
-    textShadowOffset: { width: 1, height: 1 },
-    textShadowRadius: 3,
+    fontWeight: '600',
   },
   videoInfo: {
     position: 'absolute',
     left: 16,
-    right: 80,
+    right: 70,
   },
   videoTitle: {
     color: '#FFF',
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: 'bold',
-    marginBottom: 8,
-    textShadowColor: 'rgba(0,0,0,0.8)',
+    marginBottom: 6,
+    textShadowColor: 'rgba(0,0,0,0.9)',
     textShadowOffset: { width: 1, height: 1 },
     textShadowRadius: 4,
   },
   videoDescription: {
-    color: 'rgba(255,255,255,0.9)',
+    color: 'rgba(255,255,255,0.95)',
     fontSize: 14,
-    marginBottom: 12,
-    textShadowColor: 'rgba(0,0,0,0.8)',
+    marginBottom: 10,
+    textShadowColor: 'rgba(0,0,0,0.9)',
     textShadowOffset: { width: 1, height: 1 },
     textShadowRadius: 3,
   },
@@ -593,8 +626,8 @@ const styles = StyleSheet.create({
   },
   subjectTag: {
     paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
   },
   subjectTagText: {
     color: '#FFF',
@@ -603,47 +636,56 @@ const styles = StyleSheet.create({
     textTransform: 'capitalize',
   },
   hashTag: {
-    color: 'rgba(255,255,255,0.9)',
-    fontSize: 14,
-    textShadowColor: 'rgba(0,0,0,0.8)',
+    color: 'rgba(255,255,255,0.95)',
+    fontSize: 13,
+    textShadowColor: 'rgba(0,0,0,0.9)',
     textShadowOffset: { width: 1, height: 1 },
     textShadowRadius: 3,
   },
+  menuButton: {
+    position: 'absolute',
+    left: 16,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    padding: 10,
+    borderRadius: 24,
+  },
   uiOverlay: {
     ...StyleSheet.absoluteFillObject,
-    pointerEvents: 'box-none',
   },
   header: {
     position: 'absolute',
     top: 0,
-    left: 0,
+    left: 60,
     right: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingBottom: 10,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-  },
-  menuButton: {
-    padding: 8,
   },
   headerCenter: {
     alignItems: 'center',
+    flex: 1,
   },
   headerTitle: {
     color: '#FFF',
     fontSize: 20,
     fontWeight: 'bold',
+    textShadowColor: 'rgba(0,0,0,0.8)',
+    textShadowOffset: { width: 1, height: 1 },
+    textShadowRadius: 3,
   },
   gradeText: {
-    color: 'rgba(255,255,255,0.8)',
+    color: 'rgba(255,255,255,0.9)',
     fontSize: 12,
+    textShadowColor: 'rgba(0,0,0,0.8)',
+    textShadowOffset: { width: 1, height: 1 },
+    textShadowRadius: 3,
   },
   coinsContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.2)',
+    backgroundColor: 'rgba(0,0,0,0.4)',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 16,
@@ -686,7 +728,7 @@ const styles = StyleSheet.create({
   durationBadge: {
     position: 'absolute',
     right: 16,
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    backgroundColor: 'rgba(0,0,0,0.5)',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 12,
@@ -696,31 +738,29 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
-  floatingMenuButton: {
-    position: 'absolute',
-    left: 16,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    padding: 10,
-    borderRadius: 25,
-  },
   menuOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.5)',
   },
   menuContainer: {
     backgroundColor: '#FFF',
-    width: '80%',
+    width: '85%',
     height: '100%',
     paddingHorizontal: 20,
+    borderTopRightRadius: 20,
+    borderBottomRightRadius: 20,
   },
   menuHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 20,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F0F0F0',
   },
   menuTitle: {
-    fontSize: 24,
+    fontSize: 26,
     fontWeight: 'bold',
     color: '#333',
   },
@@ -728,17 +768,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#EEE',
     marginBottom: 16,
-    gap: 12,
+    backgroundColor: '#F8F9FA',
+    borderRadius: 16,
+    paddingHorizontal: 16,
   },
   avatarCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  userTextInfo: {
+    marginLeft: 12,
+    flex: 1,
   },
   userName: {
     fontSize: 18,
@@ -748,15 +792,19 @@ const styles = StyleSheet.create({
   userGrade: {
     fontSize: 14,
     color: '#666',
+    marginTop: 2,
   },
   coinsDisplay: {
-    marginLeft: 'auto',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    backgroundColor: '#FFF',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
   },
   coinsAmount: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: 'bold',
     color: '#333',
   },
@@ -766,26 +814,36 @@ const styles = StyleSheet.create({
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 16,
-    gap: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F0F0F0',
+    paddingVertical: 14,
+    gap: 14,
+  },
+  menuIconBg: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   menuItemText: {
+    flex: 1,
     fontSize: 16,
     color: '#333',
     fontWeight: '500',
   },
   menuQuizProgress: {
     padding: 16,
-    borderRadius: 12,
-    marginBottom: 20,
+    borderRadius: 16,
+    marginBottom: 30,
+  },
+  menuQuizHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
   },
   menuQuizTitle: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#333',
-    marginBottom: 8,
   },
   menuProgressRow: {
     flexDirection: 'row',
@@ -795,7 +853,7 @@ const styles = StyleSheet.create({
   menuProgressBarContainer: {
     flex: 1,
     height: 8,
-    backgroundColor: '#E5E5E5',
+    backgroundColor: 'rgba(0,0,0,0.1)',
     borderRadius: 4,
   },
   menuProgressBar: {
@@ -805,5 +863,6 @@ const styles = StyleSheet.create({
   menuQuizText: {
     fontSize: 14,
     fontWeight: '600',
+    color: '#333',
   },
 });
