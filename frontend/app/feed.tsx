@@ -540,7 +540,10 @@ const styles = StyleSheet.create({
     bottom: 120,
     alignItems: 'center',
     gap: 20,
-    zIndex: 10,
+    zIndex: 100,
+    backgroundColor: 'rgba(0,0,0,0.3)',
+    padding: 12,
+    borderRadius: 20,
   },
   actionButton: {
     alignItems: 'center',
