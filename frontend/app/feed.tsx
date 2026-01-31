@@ -91,9 +91,13 @@ const VideoItem: React.FC<VideoItemProps> = ({
         activeOpacity={1}
         onPress={togglePlayPause}
       >
+        {/* Video with poster image */}
         <Video
           ref={videoRef}
           source={{ uri: video.video_url }}
+          posterSource={{ uri: video.thumbnail }}
+          usePoster={true}
+          posterStyle={styles.posterImage}
           style={styles.video}
           resizeMode={ResizeMode.COVER}
           isLooping={true}
@@ -114,7 +118,7 @@ const VideoItem: React.FC<VideoItemProps> = ({
         )}
       </TouchableOpacity>
 
-      {/* Video Info - Bottom Left */}
+      {/* Video Info - Bottom Left (Always visible) */}
       <View style={styles.videoInfo}>
         <Text style={styles.videoTitle}>{video.title}</Text>
         <Text style={styles.videoDescription} numberOfLines={2}>
@@ -132,7 +136,7 @@ const VideoItem: React.FC<VideoItemProps> = ({
         </View>
       </View>
 
-      {/* Action Buttons - Right Side (Instagram Style) */}
+      {/* Action Buttons - Right Side (Instagram Style - Always visible) */}
       <View style={styles.actionsContainer}>
         {/* Like Button */}
         <TouchableOpacity style={styles.actionButton} onPress={onLike}>
