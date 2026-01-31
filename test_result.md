@@ -392,9 +392,7 @@ backend:
 
 test_plan:
   current_focus:
-    - "Recommendation Feed API"
-    - "Engagement Tracking API"
-    - "Video Categories API"
+    - "Full flow testing"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
