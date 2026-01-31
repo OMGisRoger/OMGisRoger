@@ -458,6 +458,7 @@ const styles = StyleSheet.create({
     width: width,
     height: height,
     backgroundColor: '#000',
+    overflow: 'visible',
   },
   thumbnailBackground: {
     ...StyleSheet.absoluteFillObject,
