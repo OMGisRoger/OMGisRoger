@@ -5,16 +5,20 @@ import {
   StyleSheet,
   Dimensions,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   ActivityIndicator,
   Alert,
   Share,
-  ScrollView,
   Image,
+  Animated,
+  Modal,
+  ScrollView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Video, ResizeMode, AVPlaybackStatus } from 'expo-av';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import PagerView from 'react-native-pager-view';
 import { useUserStore } from '../src/stores/userStore';
 import { useVideoStore } from '../src/stores/videoStore';
 import { useQuizStore } from '../src/stores/quizStore';
@@ -37,11 +41,14 @@ export default function FeedScreen() {
   const [dislikedVideos, setDislikedVideos] = useState<string[]>([]);
   const [showQuiz, setShowQuiz] = useState(false);
   const [quizCounter, setQuizCounter] = useState(0);
+  const [showUI, setShowUI] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
   const [isPlaying, setIsPlaying] = useState(true);
-  const [isVideoLoading, setIsVideoLoading] = useState(true);
   
-  const videoRef = useRef<Video>(null);
-  const scrollViewRef = useRef<ScrollView>(null);
+  const videoRefs = useRef<{[key: number]: Video | null}>({});
+  const pagerRef = useRef<PagerView>(null);
+  const uiTimeout = useRef<NodeJS.Timeout | null>(null);
+  const uiOpacity = useRef(new Animated.Value(0)).current;
 
   const theme = THEMES[user?.theme as keyof typeof THEMES] || THEMES.ocean;
 
@@ -50,6 +57,42 @@ export default function FeedScreen() {
       fetchVideos(user.grade);
     }
   }, [user?.grade]);
+
+  // Auto-hide UI after 3 seconds
+  useEffect(() => {
+    if (showUI) {
+      Animated.timing(uiOpacity, {
+        toValue: 1,
+        duration: 200,
+        useNativeDriver: true,
+      }).start();
+      
+      if (uiTimeout.current) clearTimeout(uiTimeout.current);
+      uiTimeout.current = setTimeout(() => {
+        hideUI();
+      }, 3000);
+    }
+    
+    return () => {
+      if (uiTimeout.current) clearTimeout(uiTimeout.current);
+    };
+  }, [showUI]);
+
+  const hideUI = () => {
+    Animated.timing(uiOpacity, {
+      toValue: 0,
+      duration: 200,
+      useNativeDriver: true,
+    }).start(() => setShowUI(false));
+  };
+
+  const toggleUI = () => {
+    if (showUI) {
+      hideUI();
+    } else {
+      setShowUI(true);
+    }
+  };
 
   const getQuizThreshold = useCallback(() => {
     if (!user || videos.length === 0) return 5;
@@ -63,13 +106,7 @@ export default function FeedScreen() {
     return isShortVideo ? settings.short_video_limit : settings.long_video_limit;
   }, [user, videos, currentIndex]);
 
-  const handleVideoEnd = useCallback(() => {
-    if (videos.length === 0) return;
-    const currentVideo = videos[currentIndex];
-    if (!currentVideo) return;
-    
-    const videoId = currentVideo.id;
-    
+  const handleVideoEnd = useCallback((videoId: string) => {
     setWatchCounts(prev => {
       const newCount = (prev[videoId] || 0) + 1;
       const updatedCounts = { ...prev, [videoId]: newCount };
@@ -81,24 +118,27 @@ export default function FeedScreen() {
           setQuizCounter(c => c + 1);
         }
       } else if (newCount % 2 === 0) {
-        // Every 2 additional watches after the first 2, add +1
         setQuizCounter(c => c + 1);
       }
       
       return updatedCounts;
     });
-  }, [currentIndex, videos, watchedForQuiz]);
+  }, [watchedForQuiz]);
 
   useEffect(() => {
     const threshold = getQuizThreshold();
-    if (quizCounter >= threshold && watchedForQuiz.length > 0) {
-      // Time to show quiz
+    if (quizCounter >= threshold && watchedForQuiz.length > 0 && !showQuiz) {
       triggerQuiz();
     }
-  }, [quizCounter, getQuizThreshold, watchedForQuiz]);
+  }, [quizCounter]);
 
   const triggerQuiz = async () => {
     if (!user || watchedForQuiz.length === 0) return;
+    // Pause current video
+    const currentVideoRef = videoRefs.current[currentIndex];
+    if (currentVideoRef) {
+      await currentVideoRef.pauseAsync();
+    }
     setShowQuiz(true);
     await generateQuiz(user.id, watchedForQuiz);
   };
@@ -115,9 +155,15 @@ export default function FeedScreen() {
     setWatchedForQuiz([]);
     setQuizCounter(0);
     setWatchCounts({});
+    // Resume video
+    const currentVideoRef = videoRefs.current[currentIndex];
+    if (currentVideoRef) {
+      currentVideoRef.playAsync();
+    }
   };
 
   const handleLike = () => {
+    const currentVideo = videos[currentIndex];
     if (!currentVideo) return;
     const videoId = currentVideo.id;
     if (likedVideos.includes(videoId)) {
@@ -129,6 +175,7 @@ export default function FeedScreen() {
   };
 
   const handleDislike = () => {
+    const currentVideo = videos[currentIndex];
     if (!currentVideo) return;
     const videoId = currentVideo.id;
     if (dislikedVideos.includes(videoId)) {
@@ -140,6 +187,7 @@ export default function FeedScreen() {
   };
 
   const handleShare = async () => {
+    const currentVideo = videos[currentIndex];
     if (!currentVideo) return;
     try {
       await Share.share({
@@ -152,6 +200,7 @@ export default function FeedScreen() {
   };
 
   const handleReport = () => {
+    const currentVideo = videos[currentIndex];
     if (!currentVideo) return;
     Alert.alert(
       'Report Video',
@@ -165,32 +214,37 @@ export default function FeedScreen() {
     );
   };
 
-  const handleScroll = (event: any) => {
-    const offsetY = event.nativeEvent.contentOffset.y;
-    const newIndex = Math.round(offsetY / height);
-    if (newIndex !== currentIndex && newIndex >= 0 && newIndex < videos.length) {
-      setCurrentIndex(newIndex);
-      setIsVideoLoading(true);
+  const onPageSelected = async (e: any) => {
+    const newIndex = e.nativeEvent.position;
+    
+    // Pause previous video
+    const prevVideoRef = videoRefs.current[currentIndex];
+    if (prevVideoRef) {
+      await prevVideoRef.pauseAsync();
+      await prevVideoRef.setPositionAsync(0);
+    }
+    
+    setCurrentIndex(newIndex);
+    setIsPlaying(true);
+    
+    // Play new video
+    const newVideoRef = videoRefs.current[newIndex];
+    if (newVideoRef) {
+      await newVideoRef.playAsync();
     }
   };
 
-  const togglePlayPause = async () => {
-    if (isPlaying) {
-      await videoRef.current?.pauseAsync();
-    } else {
-      await videoRef.current?.playAsync();
-    }
-  };
-
-  const handlePlaybackStatusUpdate = (status: AVPlaybackStatus) => {
+  const handlePlaybackStatusUpdate = (videoId: string) => (status: AVPlaybackStatus) => {
     if (status.isLoaded) {
-      setIsPlaying(status.isPlaying);
-      setIsVideoLoading(false);
       if (status.didJustFinish) {
-        handleVideoEnd();
-        videoRef.current?.replayAsync();
+        handleVideoEnd(videoId);
       }
     }
+  };
+
+  const navigateTo = (route: string) => {
+    setShowMenu(false);
+    router.push(route as any);
   };
 
   if (videos.length === 0) {
@@ -209,81 +263,74 @@ export default function FeedScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Video ScrollView */}
-      <ScrollView
-        ref={scrollViewRef}
-        pagingEnabled
-        showsVerticalScrollIndicator={false}
-        onMomentumScrollEnd={handleScroll}
-        decelerationRate="fast"
-        snapToInterval={height}
-        snapToAlignment="start"
+      {/* Video Pager */}
+      <PagerView
+        ref={pagerRef}
+        style={styles.pagerView}
+        initialPage={0}
+        orientation="vertical"
+        onPageSelected={onPageSelected}
       >
         {videos.map((video, index) => (
-          <View key={video.id} style={styles.videoPage}>
+          <View key={video.id} style={styles.page}>
             {/* Background Image */}
             <Image 
               source={{ uri: video.thumbnail }} 
               style={styles.backgroundImage}
+              blurRadius={2}
             />
             
-            {/* Video (only render current) */}
-            {index === currentIndex && (
-              <TouchableOpacity 
-                style={styles.videoTouchable} 
-                activeOpacity={1}
-                onPress={togglePlayPause}
-              >
+            {/* Video */}
+            <TouchableWithoutFeedback onPress={toggleUI}>
+              <View style={styles.videoWrapper}>
                 <Video
-                  ref={videoRef}
+                  ref={(ref) => { videoRefs.current[index] = ref; }}
                   source={{ uri: video.video_url }}
                   style={styles.video}
-                  resizeMode={ResizeMode.COVER}
+                  resizeMode={ResizeMode.CONTAIN}
                   isLooping={true}
-                  shouldPlay={true}
-                  onPlaybackStatusUpdate={handlePlaybackStatusUpdate}
+                  shouldPlay={index === currentIndex}
+                  onPlaybackStatusUpdate={handlePlaybackStatusUpdate(video.id)}
                 />
-              </TouchableOpacity>
-            )}
-
-            {/* Loading indicator */}
-            {index === currentIndex && isVideoLoading && (
-              <View style={styles.loadingOverlay}>
-                <ActivityIndicator size="large" color="#FFF" />
               </View>
-            )}
-
-            {/* Play/Pause indicator */}
-            {index === currentIndex && !isPlaying && !isVideoLoading && (
-              <View style={styles.pauseOverlay}>
-                <Ionicons name="play" size={80} color="rgba(255,255,255,0.8)" />
-              </View>
-            )}
+            </TouchableWithoutFeedback>
           </View>
         ))}
-      </ScrollView>
+      </PagerView>
 
-      {/* Header Overlay */}
-      <View style={[styles.headerOverlay, { paddingTop: insets.top + 10 }]}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={28} color="#FFF" />
+      {/* Action Buttons - Always visible on right side */}
+      <View style={[styles.actionsContainer, { bottom: height / 2 - 120 }]}>
+        <TouchableOpacity style={styles.actionButton} onPress={handleLike}>
+          <Ionicons 
+            name={isLiked ? "heart" : "heart-outline"} 
+            size={34} 
+            color={isLiked ? "#EF4444" : "#FFF"} 
+          />
+          <Text style={styles.actionText}>Like</Text>
         </TouchableOpacity>
-        
-        <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle}>EduKids</Text>
-          <Text style={styles.gradeText}>Grade {user?.grade?.toUpperCase()}</Text>
-        </View>
 
-        <View style={styles.headerRight}>
-          <View style={styles.coinsContainer}>
-            <Ionicons name="star" size={18} color="#FFD700" />
-            <Text style={styles.coinsText}>{user?.coins || 0}</Text>
-          </View>
-        </View>
+        <TouchableOpacity style={styles.actionButton} onPress={handleDislike}>
+          <Ionicons 
+            name={isDisliked ? "thumbs-down" : "thumbs-down-outline"} 
+            size={32} 
+            color={isDisliked ? "#F59E0B" : "#FFF"} 
+          />
+          <Text style={styles.actionText}>Dislike</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.actionButton} onPress={handleShare}>
+          <Ionicons name="paper-plane-outline" size={32} color="#FFF" />
+          <Text style={styles.actionText}>Share</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.actionButton} onPress={handleReport}>
+          <Ionicons name="flag-outline" size={30} color="#FFF" />
+          <Text style={styles.actionText}>Report</Text>
+        </TouchableOpacity>
       </View>
 
-      {/* Video Info Overlay - Bottom Left */}
-      <View style={[styles.videoInfoOverlay, { bottom: insets.bottom + 100 }]}>
+      {/* Video Info - Bottom */}
+      <View style={[styles.videoInfo, { bottom: insets.bottom + 20 }]}>
         <Text style={styles.videoTitle}>{currentVideo?.title}</Text>
         <Text style={styles.videoDescription} numberOfLines={2}>
           {currentVideo?.description}
@@ -294,82 +341,159 @@ export default function FeedScreen() {
               {currentVideo?.subject?.replace(/_/g, ' ')}
             </Text>
           </View>
-          {currentVideo?.tags?.slice(0, 2).map((tag: string, index: number) => (
-            <Text key={index} style={styles.hashTag}>#{tag}</Text>
+          {currentVideo?.tags?.slice(0, 2).map((tag: string, idx: number) => (
+            <Text key={idx} style={styles.hashTag}>#{tag}</Text>
           ))}
         </View>
       </View>
 
-      {/* Action Buttons Overlay - Right Side */}
-      <View style={[styles.actionsOverlay, { bottom: insets.bottom + 120 }]}>
-        {/* Like */}
-        <TouchableOpacity style={styles.actionButton} onPress={handleLike}>
-          <Ionicons 
-            name={isLiked ? "heart" : "heart-outline"} 
-            size={32} 
-            color={isLiked ? "#EF4444" : "#FFF"} 
-          />
-          <Text style={styles.actionText}>Like</Text>
-        </TouchableOpacity>
+      {/* UI Overlay (shows on tap) */}
+      {showUI && (
+        <Animated.View style={[styles.uiOverlay, { opacity: uiOpacity }]}>
+          {/* Header */}
+          <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
+            <TouchableOpacity style={styles.menuButton} onPress={() => setShowMenu(true)}>
+              <Ionicons name="menu" size={30} color="#FFF" />
+            </TouchableOpacity>
+            
+            <View style={styles.headerCenter}>
+              <Text style={styles.headerTitle}>EduKids</Text>
+              <Text style={styles.gradeText}>Grade {user?.grade?.toUpperCase()}</Text>
+            </View>
 
-        {/* Dislike */}
-        <TouchableOpacity style={styles.actionButton} onPress={handleDislike}>
-          <Ionicons 
-            name={isDisliked ? "thumbs-down" : "thumbs-down-outline"} 
-            size={30} 
-            color={isDisliked ? "#F59E0B" : "#FFF"} 
-          />
-          <Text style={styles.actionText}>Dislike</Text>
-        </TouchableOpacity>
-
-        {/* Share */}
-        <TouchableOpacity style={styles.actionButton} onPress={handleShare}>
-          <Ionicons name="paper-plane-outline" size={30} color="#FFF" />
-          <Text style={styles.actionText}>Share</Text>
-        </TouchableOpacity>
-
-        {/* Report */}
-        <TouchableOpacity style={styles.actionButton} onPress={handleReport}>
-          <Ionicons name="flag-outline" size={28} color="#FFF" />
-          <Text style={styles.actionText}>Report</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Duration Badge */}
-      <View style={styles.durationBadge}>
-        <Text style={styles.durationText}>
-          {currentVideo && `${Math.floor(currentVideo.duration / 60)}:${(currentVideo.duration % 60).toString().padStart(2, '0')}`}
-        </Text>
-      </View>
-
-      {/* Quiz Progress */}
-      <View style={[styles.quizProgress, { bottom: insets.bottom + 20 }]}>
-        <View style={styles.quizProgressInner}>
-          <Ionicons name="school" size={18} color={theme.primary} />
-          <View style={styles.progressBarContainer}>
-            <View 
-              style={[
-                styles.progressBar, 
-                { 
-                  width: `${Math.min((quizCounter / threshold) * 100, 100)}%`,
-                  backgroundColor: theme.primary 
-                }
-              ]} 
-            />
+            <View style={styles.coinsContainer}>
+              <Ionicons name="star" size={18} color="#FFD700" />
+              <Text style={styles.coinsText}>{user?.coins || 0}</Text>
+            </View>
           </View>
-          <Text style={styles.quizProgressText}>
-            {quizCounter}/{threshold}
-          </Text>
-        </View>
-      </View>
 
-      {/* Swipe Hint */}
-      {currentIndex === 0 && (
-        <View style={styles.swipeHint}>
-          <Ionicons name="chevron-up" size={24} color="rgba(255,255,255,0.7)" />
-          <Text style={styles.swipeHintText}>Swipe up for more</Text>
-        </View>
+          {/* Quiz Progress */}
+          <View style={[styles.quizProgress, { bottom: insets.bottom + 100 }]}>
+            <View style={styles.quizProgressInner}>
+              <Ionicons name="school" size={18} color={theme.primary} />
+              <View style={styles.progressBarContainer}>
+                <View 
+                  style={[
+                    styles.progressBar, 
+                    { 
+                      width: `${Math.min((quizCounter / threshold) * 100, 100)}%`,
+                      backgroundColor: theme.primary 
+                    }
+                  ]} 
+                />
+              </View>
+              <Text style={styles.quizProgressText}>
+                {quizCounter}/{threshold}
+              </Text>
+            </View>
+          </View>
+
+          {/* Duration */}
+          <View style={[styles.durationBadge, { top: insets.top + 70 }]}>
+            <Text style={styles.durationText}>
+              {currentVideo && `${Math.floor(currentVideo.duration / 60)}:${(currentVideo.duration % 60).toString().padStart(2, '0')}`}
+            </Text>
+          </View>
+        </Animated.View>
       )}
+
+      {/* Menu Button (always visible) */}
+      <TouchableOpacity 
+        style={[styles.floatingMenuButton, { top: insets.top + 10 }]} 
+        onPress={() => setShowMenu(true)}
+      >
+        <Ionicons name="menu" size={28} color="#FFF" />
+      </TouchableOpacity>
+
+      {/* Menu Modal */}
+      <Modal
+        visible={showMenu}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowMenu(false)}
+      >
+        <TouchableWithoutFeedback onPress={() => setShowMenu(false)}>
+          <View style={styles.menuOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={[styles.menuContainer, { paddingTop: insets.top + 20 }]}>
+                <View style={styles.menuHeader}>
+                  <Text style={styles.menuTitle}>Menu</Text>
+                  <TouchableOpacity onPress={() => setShowMenu(false)}>
+                    <Ionicons name="close" size={28} color="#333" />
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.userInfo}>
+                  <View style={[styles.avatarCircle, { backgroundColor: theme.primary }]}>
+                    <Ionicons name="paw" size={32} color="#FFF" />
+                  </View>
+                  <View>
+                    <Text style={styles.userName}>{user?.name}</Text>
+                    <Text style={styles.userGrade}>Grade {user?.grade?.toUpperCase()}</Text>
+                  </View>
+                  <View style={styles.coinsDisplay}>
+                    <Ionicons name="star" size={20} color="#FFD700" />
+                    <Text style={styles.coinsAmount}>{user?.coins || 0}</Text>
+                  </View>
+                </View>
+
+                <ScrollView style={styles.menuItems}>
+                  <TouchableOpacity style={styles.menuItem} onPress={() => navigateTo('/(tabs)/home')}>
+                    <Ionicons name="home" size={24} color={theme.primary} />
+                    <Text style={styles.menuItemText}>Home</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity style={styles.menuItem} onPress={() => navigateTo('/(tabs)/subjects')}>
+                    <Ionicons name="book" size={24} color={theme.primary} />
+                    <Text style={styles.menuItemText}>Subjects</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity style={styles.menuItem} onPress={() => navigateTo('/(tabs)/medals')}>
+                    <Ionicons name="medal" size={24} color={theme.primary} />
+                    <Text style={styles.menuItemText}>Medals</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity style={styles.menuItem} onPress={() => navigateTo('/(tabs)/store')}>
+                    <Ionicons name="cart" size={24} color={theme.primary} />
+                    <Text style={styles.menuItemText}>Store</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity style={styles.menuItem} onPress={() => navigateTo('/(tabs)/profile')}>
+                    <Ionicons name="person" size={24} color={theme.primary} />
+                    <Text style={styles.menuItemText}>Profile</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity style={styles.menuItem} onPress={() => navigateTo('/settings')}>
+                    <Ionicons name="settings" size={24} color={theme.primary} />
+                    <Text style={styles.menuItemText}>Settings</Text>
+                  </TouchableOpacity>
+                </ScrollView>
+
+                {/* Quiz Progress in Menu */}
+                <View style={[styles.menuQuizProgress, { backgroundColor: theme.primary + '20' }]}>
+                  <Text style={styles.menuQuizTitle}>Quiz Progress</Text>
+                  <View style={styles.menuProgressRow}>
+                    <View style={styles.menuProgressBarContainer}>
+                      <View 
+                        style={[
+                          styles.menuProgressBar, 
+                          { 
+                            width: `${Math.min((quizCounter / threshold) * 100, 100)}%`,
+                            backgroundColor: theme.primary 
+                          }
+                        ]} 
+                      />
+                    </View>
+                    <Text style={[styles.menuQuizText, { color: theme.primary }]}>
+                      {quizCounter}/{threshold} videos
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
 
       {/* Quiz Modal */}
       <QuizModal
@@ -399,98 +523,67 @@ const styles = StyleSheet.create({
     marginTop: 16,
     fontSize: 16,
   },
-  videoPage: {
-    width: width,
-    height: height,
+  pagerView: {
+    flex: 1,
+  },
+  page: {
+    flex: 1,
     backgroundColor: '#000',
   },
   backgroundImage: {
     ...StyleSheet.absoluteFillObject,
     width: '100%',
     height: '100%',
-    resizeMode: 'cover',
   },
-  videoTouchable: {
-    ...StyleSheet.absoluteFillObject,
+  videoWrapper: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   video: {
     width: '100%',
     height: '100%',
   },
-  loadingOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.3)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  pauseOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  headerOverlay: {
+  actionsContainer: {
     position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
+    right: 12,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingBottom: 10,
-    backgroundColor: 'rgba(0,0,0,0.3)',
+    gap: 20,
   },
-  backButton: {
+  actionButton: {
+    alignItems: 'center',
     padding: 8,
   },
-  headerCenter: {
-    alignItems: 'center',
-  },
-  headerTitle: {
+  actionText: {
     color: '#FFF',
-    fontSize: 20,
-    fontWeight: 'bold',
-  },
-  gradeText: {
-    color: 'rgba(255,255,255,0.8)',
     fontSize: 12,
+    marginTop: 4,
+    fontWeight: '500',
+    textShadowColor: 'rgba(0,0,0,0.8)',
+    textShadowOffset: { width: 1, height: 1 },
+    textShadowRadius: 3,
   },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  coinsContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 16,
-    gap: 4,
-  },
-  coinsText: {
-    color: '#FFF',
-    fontWeight: '600',
-    fontSize: 14,
-  },
-  videoInfoOverlay: {
+  videoInfo: {
     position: 'absolute',
     left: 16,
     right: 80,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    padding: 12,
-    borderRadius: 12,
   },
   videoTitle: {
     color: '#FFF',
     fontSize: 18,
     fontWeight: 'bold',
     marginBottom: 8,
+    textShadowColor: 'rgba(0,0,0,0.8)',
+    textShadowOffset: { width: 1, height: 1 },
+    textShadowRadius: 4,
   },
   videoDescription: {
     color: 'rgba(255,255,255,0.9)',
     fontSize: 14,
     marginBottom: 12,
+    textShadowColor: 'rgba(0,0,0,0.8)',
+    textShadowOffset: { width: 1, height: 1 },
+    textShadowRadius: 3,
   },
   tagsRow: {
     flexDirection: 'row',
@@ -512,38 +605,54 @@ const styles = StyleSheet.create({
   hashTag: {
     color: 'rgba(255,255,255,0.9)',
     fontSize: 14,
+    textShadowColor: 'rgba(0,0,0,0.8)',
+    textShadowOffset: { width: 1, height: 1 },
+    textShadowRadius: 3,
   },
-  actionsOverlay: {
+  uiOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    pointerEvents: 'box-none',
+  },
+  header: {
     position: 'absolute',
-    right: 12,
+    top: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 10,
     backgroundColor: 'rgba(0,0,0,0.5)',
-    padding: 12,
-    borderRadius: 24,
-    gap: 16,
   },
-  actionButton: {
+  menuButton: {
+    padding: 8,
+  },
+  headerCenter: {
     alignItems: 'center',
-    padding: 4,
   },
-  actionText: {
+  headerTitle: {
     color: '#FFF',
-    fontSize: 11,
-    marginTop: 2,
+    fontSize: 20,
+    fontWeight: 'bold',
   },
-  durationBadge: {
-    position: 'absolute',
-    top: 100,
-    right: 16,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  durationText: {
-    color: '#FFF',
+  gradeText: {
+    color: 'rgba(255,255,255,0.8)',
     fontSize: 12,
+  },
+  coinsContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    gap: 6,
+  },
+  coinsText: {
+    color: '#FFF',
     fontWeight: '600',
+    fontSize: 14,
   },
   quizProgress: {
     position: 'absolute',
@@ -574,15 +683,127 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#333',
   },
-  swipeHint: {
+  durationBadge: {
     position: 'absolute',
-    bottom: 200,
-    left: 0,
-    right: 0,
-    alignItems: 'center',
+    right: 16,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
   },
-  swipeHintText: {
-    color: 'rgba(255,255,255,0.7)',
-    fontSize: 12,
+  durationText: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  floatingMenuButton: {
+    position: 'absolute',
+    left: 16,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    padding: 10,
+    borderRadius: 25,
+  },
+  menuOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
+  menuContainer: {
+    backgroundColor: '#FFF',
+    width: '80%',
+    height: '100%',
+    paddingHorizontal: 20,
+  },
+  menuHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  menuTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  userInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEE',
+    marginBottom: 16,
+    gap: 12,
+  },
+  avatarCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  userName: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#333',
+  },
+  userGrade: {
+    fontSize: 14,
+    color: '#666',
+  },
+  coinsDisplay: {
+    marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  coinsAmount: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  menuItems: {
+    flex: 1,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 16,
+    gap: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F0F0F0',
+  },
+  menuItemText: {
+    fontSize: 16,
+    color: '#333',
+    fontWeight: '500',
+  },
+  menuQuizProgress: {
+    padding: 16,
+    borderRadius: 12,
+    marginBottom: 20,
+  },
+  menuQuizTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#333',
+    marginBottom: 8,
+  },
+  menuProgressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  menuProgressBarContainer: {
+    flex: 1,
+    height: 8,
+    backgroundColor: '#E5E5E5',
+    borderRadius: 4,
+  },
+  menuProgressBar: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  menuQuizText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
 });
