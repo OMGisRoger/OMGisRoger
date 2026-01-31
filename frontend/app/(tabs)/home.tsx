@@ -40,6 +40,10 @@ export default function HomeScreen() {
     setRefreshing(false);
   };
 
+  const handleWatchVideos = () => {
+    router.push('/feed');
+  };
+
   const handleVideoPress = (videoId: string) => {
     router.push(`/video/${videoId}`);
   };
@@ -99,6 +103,44 @@ export default function HomeScreen() {
         </View>
       </View>
 
+      {/* Watch Videos Button - Full Screen Experience */}
+      <TouchableOpacity 
+        style={[styles.watchButton, { backgroundColor: theme.primary }]}
+        onPress={handleWatchVideos}
+        activeOpacity={0.8}
+      >
+        <View style={styles.watchButtonContent}>
+          <View style={styles.watchButtonLeft}>
+            <Ionicons name="play-circle" size={48} color="#FFF" />
+            <View style={styles.watchButtonText}>
+              <Text style={styles.watchButtonTitle}>Watch Videos</Text>
+              <Text style={styles.watchButtonSubtitle}>
+                Swipe through {videos.length} videos
+              </Text>
+            </View>
+          </View>
+          <Ionicons name="chevron-forward" size={28} color="#FFF" />
+        </View>
+        <View style={styles.watchButtonTags}>
+          <View style={styles.featureTag}>
+            <Ionicons name="swap-vertical" size={14} color={theme.primary} />
+            <Text style={[styles.featureTagText, { color: theme.primary }]}>Swipe</Text>
+          </View>
+          <View style={styles.featureTag}>
+            <Ionicons name="heart" size={14} color={theme.primary} />
+            <Text style={[styles.featureTagText, { color: theme.primary }]}>Like</Text>
+          </View>
+          <View style={styles.featureTag}>
+            <Ionicons name="share" size={14} color={theme.primary} />
+            <Text style={[styles.featureTagText, { color: theme.primary }]}>Share</Text>
+          </View>
+          <View style={styles.featureTag}>
+            <Ionicons name="school" size={14} color={theme.primary} />
+            <Text style={[styles.featureTagText, { color: theme.primary }]}>Quiz</Text>
+          </View>
+        </View>
+      </TouchableOpacity>
+
       {/* Video List */}
       <ScrollView
         style={styles.content}
@@ -109,7 +151,7 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: theme.text }]}>Videos for You</Text>
+          <Text style={[styles.sectionTitle, { color: theme.text }]}>Browse Videos</Text>
           <Text style={styles.sectionSubtitle}>
             Grade {user?.grade?.toUpperCase()}
           </Text>
