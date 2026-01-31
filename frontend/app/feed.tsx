@@ -108,7 +108,9 @@ export default function FeedScreen() {
     return isShortVideo ? settings.short_video_limit : settings.long_video_limit;
   }, [user, videos, currentIndex]);
 
-  const handleVideoEnd = useCallback((videoId: string) => {
+  const handleVideoEnd = useCallback(async (videoId: string) => {
+    const currentVideo = videos.find(v => v.id === videoId);
+    
     setWatchCounts(prev => {
       const newCount = (prev[videoId] || 0) + 1;
       const updatedCounts = { ...prev, [videoId]: newCount };
@@ -125,7 +127,19 @@ export default function FeedScreen() {
       
       return updatedCounts;
     });
-  }, [watchedForQuiz]);
+
+    // Track video completion engagement
+    if (user && currentVideo) {
+      await trackEngagement(user.id, {
+        video_id: videoId,
+        category: currentVideo.category || currentVideo.subject || 'general',
+        watch_time: currentVideo.duration || 30,
+        completed: true,
+        liked: likedVideos.includes(videoId),
+        replayed: (watchCounts[videoId] || 0) > 0,
+      });
+    }
+  }, [watchedForQuiz, user, videos, likedVideos, watchCounts, trackEngagement]);
 
   useEffect(() => {
     const threshold = getQuizThreshold();
