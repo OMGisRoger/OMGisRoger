@@ -69,7 +69,7 @@ export default function Onboarding() {
       avatar,
       theme,
     });
-    router.replace('/(tabs)/home');
+    router.replace('/feed');
   };
 
   const canProceed = () => {
