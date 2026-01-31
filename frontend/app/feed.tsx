@@ -478,6 +478,7 @@ const styles = StyleSheet.create({
     bottom: 100,
     left: 16,
     right: 80,
+    zIndex: 10,
   },
   videoTitle: {
     color: '#FFF',
