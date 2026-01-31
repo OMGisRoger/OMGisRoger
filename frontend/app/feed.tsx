@@ -33,7 +33,7 @@ export default function FeedScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user, loadUser } = useUserStore();
-  const { videos, fetchVideos } = useVideoStore();
+  const { videos, fetchFeed, trackEngagement } = useVideoStore();
   const { generateQuiz, submitQuiz, currentQuiz, quizResult, isLoading: quizLoading, clearQuiz } = useQuizStore();
   
   const [currentIndex, setCurrentIndex] = useState(0);
