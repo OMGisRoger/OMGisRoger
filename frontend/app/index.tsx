@@ -1,32 +1,34 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
-import { useRouter } from 'expo-router';
+import { Redirect } from 'expo-router';
 import { useUserStore } from '../src/stores/userStore';
 import { THEMES } from '../src/constants/themes';
 
 export default function Index() {
-  const router = useRouter();
   const { user, isLoading, loadUser } = useUserStore();
+  const [isReady, setIsReady] = useState(false);
 
   useEffect(() => {
-    loadUser();
+    const init = async () => {
+      await loadUser();
+      setIsReady(true);
+    };
+    init();
   }, []);
 
-  useEffect(() => {
-    if (!isLoading) {
-      if (user) {
-        router.replace('/(tabs)/home');
-      } else {
-        router.replace('/onboarding');
-      }
-    }
-  }, [isLoading, user]);
+  if (!isReady || isLoading) {
+    return (
+      <View style={styles.container}>
+        <ActivityIndicator size="large" color={THEMES.ocean.primary} />
+      </View>
+    );
+  }
 
-  return (
-    <View style={styles.container}>
-      <ActivityIndicator size="large" color={THEMES.ocean.primary} />
-    </View>
-  );
+  if (user) {
+    return <Redirect href="/(tabs)/home" />;
+  }
+
+  return <Redirect href="/onboarding" />;
 }
 
 const styles = StyleSheet.create({
